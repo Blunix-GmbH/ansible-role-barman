@@ -1,0 +1,88 @@
+# Doc: https://docs.pgbarman.org/release/3.10.1/#configuration
+
+- name: set the backup servers hostname as a fact
+  set_fact:
+    barman_server_hostname: "{{ inventory_hostname }}"
+    cachable: True
+
+- name: download postgres repo signing key
+  get_url:
+    url: "https://www.postgresql.org/media/keys/ACCC4CF8.asc"
+    dest: /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+    owner: root
+    group: root
+    mode: 0640
+
+- name: setup postgres apt repo
+  copy:
+    dest: /etc/apt/sources.list.d/pgdg.list
+    content: |
+      deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main
+    owner: root
+    group: root
+    mode: 0640
+
+- name: update apt cache
+  apt:
+    update-cache: True
+
+- name: install barman
+  apt:
+    name: barman
+    state: present
+
+- name: template /etc/barman.conf
+  copy:
+    dest: /etc/barman.conf
+    owner: barman
+    group: barman
+    mode: 0640
+    content: |
+      ; defaults from the package maintainers config file
+      [barman]
+      barman_user = barman
+      configuration_files_directory = /etc/barman.d
+      barman_home = /var/lib/barman
+      log_file = /var/log/barman/barman.log
+      log_level = INFO
+      ; custom managed by Ansible
+      ; enable incremental backups
+      ; uses rsync + hardlinks, so we cant copy it to another disk
+      reuse_backup = link
+      ; network compression settings
+      network_compression = true
+      ; compress backup on the dwh server to save network bandwith
+      backup_compression_location = server
+      ; local compression settings
+      ; save backup as compressed tarball (which is the default)
+      backup_compression_format = tar
+      ; storage compression for wal files when running "barman cron"
+      compression = bzip2
+
+- name: template clients config
+  template:
+    src: templates/etc/barman.d/clients.conf.j2
+    dest: /etc/barman.d/clients.conf
+    owner: barman
+    group: barman
+    mode: 0640
+
+- name: generate ssh keypair for barman user
+  openssh_keypair:
+    type: ed25519
+    path: /var/lib/barman/.ssh/id_ed25519
+    owner: barman
+    group: barman
+    mode: 0600
+  register: barman_ssh_keygen_out
+
+- name: set barman_ssh_keygen_out as a fact
+  set_fact:
+    barman_server_ssh_public_key: "{{ barman_ssh_keygen_out['public_key'] }}"
+    cachable: True
+
+- name: setup the barman clients
+  include_tasks: exchange-ssh-keys.yml
+  with_items: "{{ barman_server_clients }}"
+  loop_control:
+    loop_var: barman_server_client

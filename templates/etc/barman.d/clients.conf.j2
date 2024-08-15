@@ -1,0 +1,8 @@
+{% for barman_server_client in barman_server_clients %}
+[{{ barman_server_client }}]
+description =  "{{ barman_server_client }}"
+conninfo = host={{ barman_server_clients[barman_server_client]['host'] }} user=barman dbname={{ barman_server_clients[barman_server_client]['dbname'] }} password={{ barman_server_clients[barman_server_client]['password'] }}
+ssh_command = ssh postgres@{{ barman_server_clients[barman_server_client]['host'] }}
+retention_policy = {{ barman_server_clients[barman_server_client]['retention_policy'] }}
+
+{% endfor %}

@@ -1,0 +1,20 @@
+- name: setup barman server
+  hosts: cus-util-prod-backup-1
+  roles:
+    - blunix_role-barman-server_11.0.0
+  vars:
+
+    barman_server_clients:
+
+      # Nickname of this client
+      example:
+        # This has to be equal to the ansible host AND has to resolve to the wireguard mesh IP on both client and server
+        host: cus-www-prod-db-2
+        # Postgresql database name
+        dbname: example
+        # Postgresql database password
+        password: "{{ barman_password_example }}"
+        # barman retention policy (see doc)
+        retention_policy: "RECOVERY WINDOW OF 2 WEEKS"
+        # PostgreSQL version on this client
+        version: 16

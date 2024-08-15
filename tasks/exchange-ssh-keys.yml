@@ -1,0 +1,79 @@
+- name: "template /var/lib/postgresql/.ssh/authorized_keys"
+  lineinfile:
+    path: "/var/lib/postgresql/.ssh/authorized_keys"
+    owner: postgres
+    group: postgres
+    mode: 0600
+    line: "{{ barman_server_ssh_public_key }}"
+  delegate_to: "{{ barman_server_clients[barman_server_client]['host'] }}"
+
+- name: generate ssh keypair for postgres user
+  openssh_keypair:
+    type: ed25519
+    path: /var/lib/postgresql/.ssh/id_ed25519
+    owner: postgres
+    group: postgres
+    mode: 0600
+  register: postgres_ssh_keygen_out
+  delegate_to: "{{ barman_server_clients[barman_server_client]['host'] }}"
+
+- name: set postgres ssh public key as a fact
+  set_fact:
+    barman_server_client_ssh_public_key: "{{ postgres_ssh_keygen_out['public_key'] }}"
+    cachable: True
+
+- name: setup this clients ssh public key on the barman server
+  lineinfile:
+    path: /var/lib/barman/.ssh/authorized_keys
+    create: True
+    owner: barman
+    group: barman
+    mode: "0600"
+    regexp: ".*{{ barman_server_client_ssh_public_key }}.*"
+    line: "{{ barman_server_client_ssh_public_key }}"
+
+
+
+- name: create postgresql user
+  postgresql_user:
+    db: "{{ barman_server_clients[barman_server_client]['dbname'] }}"
+    name: barman
+    password: "{{ barman_server_clients[barman_server_client]['password'] }}"
+  become: True
+  become_user: postgres
+  delegate_to: "{{ barman_server_clients[barman_server_client]['host'] }}"
+
+- name: setup /etc/postgresql/version/main/pg_hba.conf
+  lineinfile:
+    path: "/etc/postgresql/{{ barman_server_clients[barman_server_client]['version'] }}/main/pg_hba.conf"
+    create: True
+    owner: postgres
+    group: postgres
+    mode: "0640"
+    line: "host    all             barman          {{ hostvars[barman_server_hostname]['nic_wg_mesh_ip'] }}/32          scram-sha-256"
+  delegate_to: "{{ barman_server_clients[barman_server_client]['host'] }}"
+  register: barman_server_client_pg_hba_changed
+
+- name: configure /etc/postgresql/version/main/postgresql.conf with required settings for barman
+  blockinfile:
+    path: "/etc/postgresql/{{ barman_server_clients[barman_server_client]['version'] }}/main/postgresql.conf"
+    block: |
+      wal_level = archive
+      archive_mode = on
+      archive_command = 'rsync -a %p barman@{{ barman_server_hostname }}:/var/lib/barman/{{ barman_server_client }}/incoming/%f'
+  delegate_to: "{{ barman_server_clients[barman_server_client]['host'] }}"
+  register: barman_server_client_postgresql_conf_changed
+
+- name: restart postgresql-server
+  systemd:
+    name: "postgresql@{{ barman_server_clients[barman_server_client]['version'] }}-main.service"
+    state: restarted
+  delegate_to: "{{ barman_server_clients[barman_server_client]['host'] }}"
+  when: barman_server_client_pg_hba_changed.changed or barman_server_client_postgresql_conf_changed.changed
+
+- name: setup a cronjob for this barman client
+  cron:
+    name: "barman backup cronjob for {{ barman_server_client }}"
+    job: "/usr/bin/barman backup {{ barman_server_client }}"
+    hour: "{{ range(0, 5) | random }}"
+    minute: "{{ range(0, 59) | random }}"
